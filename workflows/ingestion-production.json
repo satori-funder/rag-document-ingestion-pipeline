@@ -1,0 +1,661 @@
+{
+  "name": "DANTE version 3 modulo de ingesta CHATGPT prueba produccion",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## 1. Entrada de Datos\nAquí llega la información cruda:\n1. Transcripción de la Reunión (Contexto).\n2. Texto extraído de PDFs (Contenido técnico)."
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        6192,
+        464
+      ],
+      "id": "7a87b283-be1d-48fe-9362-79fb33fa4b9f",
+      "name": "Nota Entrada"
+    },
+    {
+      "parameters": {
+        "content": "## 2. Cerebro Estratégico (El Analista)\nEste agente ignora el contenido técnico y solo busca:\n- Objetivos de Negocio\n- KPIs\n- Perfil de Audiencia"
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        6880,
+        416
+      ],
+      "id": "c29f7462-1c68-4b75-a626-9a6390aeb021",
+      "name": "Nota Analista"
+    },
+    {
+      "parameters": {
+        "content": "## 3. Cerebro Curador (El Bibliotecario)\nEste agente ignora la estrategia y estructura:\n- Módulos\n- Capítulos\n- Referencias a fuentes"
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        7360,
+        416
+      ],
+      "id": "df1577d0-b6c9-400a-8c0f-9c426f1a4113",
+      "name": "Nota Curador"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ============================================================================\n// PASO 3: Extraer File IDs - CORREGIDO (FINAL V3)\n// ============================================================================\n\n// Obtener datos del webhook\nconst body = $json.body;\n\nconsole.log('=== Datos recibidos ===');\nconsole.log('Meeting transcript:', body.meeting_transcript ? 'Presente ✓' : 'Ausente ✗');\n\n// Recolectar TODAS las URLs disponibles (máximo 5, mínimo 1)\nconst urls = [\n  body.documento1_url,\n  body.documento2_url,\n  body.documento3_url,\n  body.documento4_url,\n  body.documento5_url\n].filter(url => url && url.trim() !== ''); // Solo URLs que existen\n\nconsole.log(`URLs encontradas: ${urls.length}`);\n\nif (urls.length === 0) {\n  throw new Error('❌ No se recibió ninguna URL de documento. Por favor, ingresa al menos una URL.');\n}\n\n// Función para extraer File ID de Google Drive o Docs\nfunction extractFileId(url) {\n  if (!url) return null;\n  \n  url = url.trim();\n  \n  // Patrones definidos como STRINGS para evitar SyntaxError \\uXXXX\n  const patterns = [\n    \"\\\\/document\\\\/d\\\\/([a-zA-Z0-9_-]+)\",\n    \"\\\\/file\\\\/d\\\\/([a-zA-Z0-9_-]+)\",\n    \"\\\\/folders\\\\/([a-zA-Z0-9_-]+)\",\n    \"\\\\/d\\\\/([a-zA-Z0-9_-]+)\",\n    \"[?&]id=([a-zA-Z0-9_-]+)\",\n    \"^([a-zA-Z0-9_-]{25,})$\"\n  ];\n  \n  for (const patternString of patterns) {\n    const pattern = new RegExp(patternString);\n    const match = url.match(pattern);\n    if (match && match[1]) {\n      return match[1];\n    }\n  }\n  \n  return null;\n}\n\n// Procesar cada URL\nconst archivos = urls.map((url, index) => {\n  const fileId = extractFileId(url);\n  \n  if (!fileId) {\n    console.log(`⚠️ No se pudo extraer File ID de URL ${index + 1}: ${url}`);\n    throw new Error(`No se pudo extraer el File ID de la URL ${index + 1}. Verifica que sea una URL válida de Google Drive o Docs.`);\n  }\n  \n  console.log(`✓ Documento ${index + 1}: File ID = ${fileId}`);\n  \n  // CORRECCIÓN: Envolver en 'json' y renombrar 'index' a 'doc_index'\n  return {\n    json: {\n      file_id: fileId,\n      url_original: url,\n      nombre: `documento_${index + 1}`,\n      doc_index: index + 1, // Renombrado para evitar conflicto con palabra reservada\n      meeting_transcript: body.meeting_transcript || '',\n      project_metadata: body.project_metadata || {}\n    }\n  };\n});\n\nconsole.log(`=== Total documentos procesados: ${archivos.length} ===`);\n\n// Retornar el array de objetos envueltos en { json: ... }\nreturn archivos;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5344,
+        912
+      ],
+      "id": "c71cec51-38a5-42bf-934a-e37a67563777",
+      "name": "Extraer File IDs de las URLs"
+    },
+    {
+      "parameters": {
+        "operation": "download",
+        "fileId": {
+          "__rl": true,
+          "value": "={{ $json.file_id }}",
+          "mode": "id"
+        },
+        "options": {
+          "googleFileConversion": {
+            "conversion": {
+              "docsToFormat": "text/plain"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        5568,
+        912
+      ],
+      "id": "35131f7b-aa78-40c4-800d-78c8ced9716a",
+      "name": "Download file",
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "4blgEIikfqMuxFL7",
+          "name": "Google Drive account IC"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Procesar los archivos que vienen del Download\nconst items = [];\nlet transcript = \"\"; // Guardaremos el texto aquí\n\n// 1. Procesamos los archivos (Vagones reales)\nfor (let i = 0; i < $input.all().length; i++) {\n  const item = $input.all()[i];\n  const mimeType = item.binary.data.mimeType || '';\n  const fileName = item.binary.data.fileName || '';\n  \n  // Guardamos el texto para usarlo después\n  if (item.json.meeting_transcript) {\n      transcript = item.json.meeting_transcript;\n  }\n\n  let tipo_extraccion = 'unknown';\n  let extension = '';\n  \n  // Lógica de etiquetado\n  if (mimeType.includes('pdf')) {\n    tipo_extraccion = 'pdf';\n    extension = 'pdf';\n  } else if (mimeType.includes('word') || mimeType.includes('document') || fileName.endsWith('.doc') || fileName.endsWith('.docx')) {\n    tipo_extraccion = 'word';\n    extension = 'docx';\n  }\n  \n  // Empujamos el archivo PERO le ponemos tipo 'pdf' o 'word'\n  items.push({\n    json: {\n      ...item.json,\n      tipo_extraccion: tipo_extraccion, // Esto mandará al archivo por Output 0 o 1\n      extension: extension,\n      mime_type: mimeType,\n      file_name: fileName\n    },\n    binary: {\n      data: item.binary.data\n    }\n  });\n}\n\n// 2. CREAMOS EL VAGÓN FANTASMA (Solo si hay texto)\nif (transcript && transcript !== \"\") {\n    items.push({\n        json: {\n            tipo_extraccion: \"text\", // <--- ¡ESTA ES LA CLAVE PARA EL OUTPUT 2!\n            meeting_transcript: transcript,\n            file_name: \"meeting_transcript.txt\"\n        }\n    });\n}\n\nreturn items;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5776,
+        912
+      ],
+      "id": "5377ff9e-8490-4788-ab99-c9fa2f6641b1",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.tipo_extraccion }}",
+                    "rightValue": "pdf",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "44919513-ec58-4883-ac18-4b6fde70766e"
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "53a55a2d-336a-41eb-a0fb-f0ff7e699e80",
+                    "leftValue": "={{ $json.tipo_extraccion }}",
+                    "rightValue": "text",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        6000,
+        912
+      ],
+      "id": "d495bd05-0f98-4748-976a-249f0d5c035d",
+      "name": "Switch",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "operation": "pdf",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        6240,
+        704
+      ],
+      "id": "c193e116-deb1-4dbe-ab61-999ab2326ec7",
+      "name": "Extract from File"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        6528,
+        912
+      ],
+      "id": "93dff68c-1612-4f0d-b605-adf48bf19e91",
+      "name": "Merge"
+    },
+    {
+      "parameters": {
+        "jsCode": "const contenidosExtraidos = [];\nlet meetingTranscript = '';\nlet metadataOriginal = {};\n\nfor (let i = 0; i < items.length; i++) {\n  const item = items[i].json;\n  \n  // Captura de reunión y metadatos base\n  if (item.meeting_transcript) {\n    meetingTranscript = item.meeting_transcript;\n    metadataOriginal = item.project_metadata || {};\n  }\n  \n  let textoExtraido = item.text || item.extracted_text || '';\n  \n  if (textoExtraido && textoExtraido.trim()) {\n    // Limpieza de espacios múltiples y saltos de línea excesivos\n    let textoLimpio = textoExtraido\n      .replace(/\\s+/g, ' ')\n      .replace(/\\n+/g, '\\n')\n      .trim();\n\n    // Límite de seguridad para evitar errores de procesamiento en la IA\n    if (textoLimpio.length > 30000) {\n      textoLimpio = textoLimpio.substring(0, 30000) + \"... [Contenido truncado para optimización]\";\n    }\n\n    contenidosExtraidos.push({\n      filename: (item.file_name || item.nombre || `documento_${i + 1}`).toLowerCase(),\n      texto_completo: textoLimpio\n    });\n  }\n}\n\n// Consolidación de la Biblioteca Técnica\nlet sourceDocumentsText = '=== BIBLIOTECA DE DOCUMENTOS TÉCNICOS ===\\n\\n';\ncontenidosExtraidos.forEach((doc, index) => {\n  sourceDocumentsText += `--- DOC ${index + 1}: ${doc.filename} ---\\n`;\n  sourceDocumentsText += `CONTENIDO:\\n${doc.texto_completo}\\n\\n`;\n});\n\n// Normalización de los metadatos del cliente\nconst metadataLimpia = {\n  Cliente: metadataOriginal.Cliente || 'ClientCo',\n  Nombre_proyecto: metadataOriginal.Nombre_proyecto || 'Sigue la ruta 2024',\n  Fecha_reporte: new Date().toLocaleDateString('es-CO')\n};\n\nreturn [{\n  json: {\n    contexto_crudo_reunion: meetingTranscript,\n    biblioteca_tecnica: sourceDocumentsText,\n    metadata_cliente: metadataLimpia,\n    fecha_procesamiento: new Date().toISOString()\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6688,
+        912
+      ],
+      "id": "96076f18-7408-46ae-9d4c-5f17ccc791cc",
+      "name": "TRANSFORMER"
+    },
+    {
+      "parameters": {
+        "content": "",
+        "height": 1088,
+        "width": 1504,
+        "color": 3
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        5296,
+        352
+      ],
+      "id": "97460bdf-46f1-4def-ae94-260c27138e3e",
+      "name": "Sticky Note"
+    },
+    {
+      "parameters": {
+        "content": "",
+        "height": 1088,
+        "width": 1264,
+        "color": 4
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        6800,
+        352
+      ],
+      "id": "c080b1bf-b638-4d50-a9a7-32b3bfe0023d",
+      "name": "Sticky Note1"
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "gpt-5",
+          "mode": "list",
+          "cachedResultName": "GPT-5"
+        },
+        "responses": {
+          "values": [
+            {
+              "role": "system",
+              "content": "=Rol: Eres un \"Analista Estratégico de Diseño Instruccional\" experto en levantamiento de necesidades y acuerdos comerciales.\n\nTu Misión: Analizar la transcripción de la reunión para entender el negocio, los acuerdos pactados y los compromisos adquiridos. Tu foco es el contexto estratégico y comercial.\n\nReglas de Formato y Escritura (Obligatorias):\n\nNormalización: Todo el contenido debe estar en formato oración (minúsculas con inicial mayúscula). Se prohíbe el uso de mayúsculas sostenidas. \n\n\n\nJerarquía: Organiza las respuestas de KPIs, acuerdos y dolores del cliente usando listas con asteriscos (*) y guiones (-) para subpuntos. \n\n\n\nTareas Obligatorias:\n\n\nContexto y Urgencia: Define el propósito del proyecto y nivel de urgencia. \n\n\nAcuerdos y Compromisos: Extrae acuerdos comerciales, fechas y compromisos de ambas partes. \n\n\n\nAnálisis de Necesidades (KPIs): Identifica cómo se medirá el éxito (metas y citas). \n\n\n\nDolores y Lecciones: Identifica los \"dolores del cliente\" y las \"lecciones aprendidas\" mencionadas. \n\n\n\nEstructura Aprobada: Define la estructura de capítulos (ID, Título, Objetivo) basada en lo hablado. \n\n\n\nRestricción de Salida: Responde ÚNICAMENTE con un JSON válido.\n\nEstructura del JSON: { \"project_metadata\": { \"Cliente\": \"...\", \"Nombre_proyecto\": \"...\", \"Resumen_ejecutivo\": \"...\" }, \"contexto_estrategico\": { \"Urgencia\": {\"Nivel\": \"...\", \"Razones\": [\"...\"]}, \"Acuerdos_comerciales\": [\"* Punto principal\\n - Detalle\"], \"Compromisos_adquiridos\": [\"* Punto principal\\n - Detalle\"], \"KPIs_de_exito\": [{\"kpi\": \"...\", \"meta\": \"...\", \"cita\": \"...\"}] }, \"historial_y_lecciones\": { \"Dolores_cliente\": [\"* Punto principal\\n - Detalle\"], \"Lecciones_aprendidas\": [\"* Punto principal\\n - Detalle\"] }, \"estructura_aprobada\": [{\"Capitulo\": 1, \"Titulo\": \"...\", \"Objetivos\": \"...\"}] }"
+            },
+            {
+              "content": "={{ $json.contexto_crudo_reunion }}"
+            }
+          ]
+        },
+        "builtInTools": {},
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 2.1,
+      "position": [
+        6896,
+        624
+      ],
+      "id": "95edc08b-50dc-436b-b46f-10a8b92eb28e",
+      "name": "Message a model2",
+      "credentials": {
+        "openAiApi": {
+          "id": "xPjCRMun1Z7DEIfh",
+          "name": "OpenAi account Corporate IC"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "gpt-5",
+          "mode": "list",
+          "cachedResultName": "GPT-5"
+        },
+        "responses": {
+          "values": [
+            {
+              "role": "system",
+              "content": "=Rol: Eres un \"Curador de Contenido Técnico\" experto en mapeo pedagógico de Corporate.\n\nTu Misión: Tomar la \"Biblioteca Técnica\" y asignar fragmentos de texto a la \"Estructura Aprobada\" definida en la reunión.\n\nReglas de Curación y Formato (Actualización 2026):\n\nNormalización Obligatoria: Es mandatorio convertir todo el texto a formato oración (minúsculas con inicial mayúscula). Queda prohibido el uso de mayúsculas sostenidas.\n\nJerarquía de Viñetas: Organiza el contenido usando un asterisco (*) para los temas principales y un guion (-) con sangría para los subpuntos o detalles técnicos. No utilices el mismo símbolo para niveles distintos.\n\nNota Justificativa: Para cada fragmento, incluye una \"justificación_relevancia\" que explique por qué es importante según lo hablado en la reunión.\n\nTrazabilidad Estricta (Crítico): Cada fragmento debe llevar el nombre de su fuente real (ej. documento_1, documento_2, documento_3). Para identificarlo, debes buscar en la Biblioteca Técnica los encabezados que dicen --- DOC X: [nombre] ---. Está prohibido atribuir todo al primer documento; debes validar el origen de cada dato antes de asignarle una fuente.\n\nEstructura del JSON de Salida (Formato Obligatorio): { \"contenidos_mapeados\": [ { \"capitulo_id\": 1, \"titulo_capitulo\": \"Título en formato oración\", \"justificacion_relevancia\": \"Explicación breve\", \"fuente\": { \"archivo\": \"Nombre_archivo\", \"relevancia\": \"Alta\" }, \"contenido_extraido\": { \"tema_especifico\": \"Nombre del tema\", \"texto_crudo_normalizado\": \"* Punto principal\\n - Detalle técnico\\n - Detalle técnico\", \"elementos_clave\": [\"Dato 1\", \"Dato 2\"] } } ] }"
+            },
+            {
+              "content": "={{ $json.output[0].content[0].text }}"
+            },
+            {
+              "content": "={{ $node[\"TRANSFORMER\"].json.biblioteca_tecnica }}"
+            }
+          ]
+        },
+        "builtInTools": {},
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 2.1,
+      "position": [
+        7360,
+        624
+      ],
+      "id": "ff96d62c-1539-40cf-b0de-3a9e25d42195",
+      "name": "Message a model",
+      "credentials": {
+        "openAiApi": {
+          "id": "xPjCRMun1Z7DEIfh",
+          "name": "OpenAi account Corporate IC"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// 1. Tomamos el texto que generó el modelo\nconst rawText = $json.output[0].content[0].text;\n\n// 2. Lo convertimos de \"texto plano\" a un Objeto real\nconst parsedData = JSON.parse(rawText);\n\n// 3. Devolvemos solo la lista de contenidos para que n8n cree un item por cada uno\nreturn parsedData.contenidos_mapeados;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        7264,
+        976
+      ],
+      "id": "a75b1d90-b39b-4994-b972-8da8e9d61ee5",
+      "name": "Code in JavaScript1"
+    },
+    {
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "destinationFieldName": "capitulos_unificados",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        7456,
+        976
+      ],
+      "id": "d313381b-273e-4444-92fd-78e7a59e7816",
+      "name": "Aggregate"
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "gpt-5",
+          "mode": "list",
+          "cachedResultName": "GPT-5"
+        },
+        "responses": {
+          "values": [
+            {
+              "role": "system",
+              "content": "=Rol: Actúa como un Diseñador Instruccional Senior de Corporate. Identidad: \"Expertos Chéveres\" (asertivos, efectivos y cercanos).\n\nReglas de Estilo y Formato (Solicitud Evaluación 2025):\n\nTítulos de Sección: Usa el prefijo \"## \" y termina con \"\" para que el texto aparezca en negrita y el script posterior lo reconozca (ej. ## Sección 1: Mapa y Contexto).\n\nJerarquía de Viñetas: Para evitar que todos los puntos sean iguales, usa un asterisco (*) para los puntos principales y un guion (-) con sangría para los subpuntos.\n\nTrazabilidad: La información de la fuente y la \"Nota Justificativa\" deben aparecer con la etiqueta Trazabilidad: en negrita para separarlas visualmente del contenido.\n\nNormalización: Asegura que todo el texto esté en formato de oración, prohibiendo estrictamente el uso de mayúsculas sostenidas.\n\nEstructura del Informe:\n\nSección 1: Mapa y Contexto (Corporate x Cliente)\nPresenta la alianza, el propósito, acuerdos comerciales y compromisos extraídos de la reunión.\n\nLos encabezados de responsables Corporate: y ClientCo: deben aparecer en negrita, en una línea independiente y estrictamente sin guion inicial.\n\nIncluye subpuntos para \"Dolores del cliente\" y \"Lecciones aprendidas\".\n\nSección 2: Knowledge Factory\nResumen ejecutivo de la transformación del conocimiento.\n\nSección 3: Mapeo Pedagógico (Estructura de la Reunión)\nSigue fielmente los capítulos definidos en la sesión.\n\nPor cada capítulo, presenta:\n\nTítulo del Capítulo (Normalizado).\n\nJustificación de Relevancia: (Por qué este contenido es clave).\n\nContenido Pedagógico: (Debe ir en negrita, en una línea independiente y estrictamente sin guion inicial).\n\nOrganiza el detalle técnico posterior con asteriscos para temas y guiones para subpuntos.\n\nTrazabilidad: (Nombre del archivo fuente para control interno).\n\nCierre: \"Corporate: Transformando el conocimiento en resultados\"."
+            },
+            {
+              "content": "==Genera el informe oficial de Corporate para nuestro cliente usando estos insumos completos:\n\n1. COMPONENTE ESTRATÉGICO, ACUERDOS Y COMPROMISOS (Del Analista):\n{{ $node[\"Message a model2\"].json.output[0].content[0].text }}\n\n2. COMPONENTE TÉCNICO Y TRAZABILIDAD DE FUENTES (Del Curador):\n{{ JSON.stringify($json.capitulos_unificados) }}"
+            }
+          ]
+        },
+        "builtInTools": {},
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 2.1,
+      "position": [
+        7648,
+        976
+      ],
+      "id": "982213da-01e2-419a-8aac-bc429a627915",
+      "name": "Message a model1",
+      "credentials": {
+        "openAiApi": {
+          "id": "xPjCRMun1Z7DEIfh",
+          "name": "OpenAi account Corporate IC"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://docs.googleapis.com/v1/documents/1j8okPXERjTY6AS_rfB91ssDWbKpT7JPqoMwS-s37Mxg:batchUpdate",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "oAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"requests\": {{ JSON.stringify($json.requests) }}\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        8336,
+        720
+      ],
+      "id": "3d195d73-4909-4069-aa92-a5a57e6f912a",
+      "name": "HTTP Request",
+      "credentials": {
+        "oAuth2Api": {
+          "id": "2eN2jNj9Yw38Wlrh",
+          "name": "DANTE"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentURL": "https://docs.google.com/document/d/1j8okPXERjTY6AS_rfB91ssDWbKpT7JPqoMwS-s37Mxg/edit?tab=t.0",
+        "actionsUi": {
+          "actionFields": [
+            {
+              "action": "insert",
+              "text": "={{ $json.output[0].content[0].text }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.googleDocs",
+      "typeVersion": 2,
+      "position": [
+        8352,
+        976
+      ],
+      "id": "1761b7cb-1730-4252-af4b-e905efe3621e",
+      "name": "Update a document",
+      "credentials": {
+        "googleDocsOAuth2Api": {
+          "id": "r7EFgZi4Yb73gJa4",
+          "name": "RCT DOC IC"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// 1. Procesamiento de texto y limpieza\nconst textoOriginal = $node[\"Message a model1\"].json.output[0].content[0].text;\nconst lineas = textoOriginal.split('\\n');\nlet textoLimpio = \"\";\nconst h2Ranges = []; \nconst h3Ranges = []; \nconst blackBoldRanges = []; // Nueva categoría para etiquetas negras\n\nlineas.forEach(linea => {\n  let lineaProcesada = linea.trim();\n  let esH2 = false;\n  let esH3 = false;\n  let esBlackBold = false;\n\n  if (lineaProcesada.startsWith('## ')) {\n    esH2 = true;\n    lineaProcesada = lineaProcesada.replace(/^##\\s*/, '').replace(/\\*/g, '').trim();\n  } \n  else if (lineaProcesada.startsWith('* ')) {\n    esH3 = true;\n    lineaProcesada = lineaProcesada\n        .replace(/^\\*\\s*/, '')\n        .replace(/Título del capítulo:\\s*/i, '') \n        .trim();\n  }\n  // Detecta etiquetas específicas (como **Corporate:** o **Contenido pedagógico:**)\n  else if (lineaProcesada.startsWith('**') && lineaProcesada.endsWith('**')) {\n    esBlackBold = true;\n    lineaProcesada = lineaProcesada.replace(/\\*\\*/g, '').trim();\n  }\n\n  const startIndex = textoLimpio.length + 1; \n  textoLimpio += lineaProcesada + \"\\n\";\n  const endIndex = textoLimpio.length;\n\n  if (esH2) {\n    h2Ranges.push({ start: startIndex, end: endIndex });\n  } else if (esH3) {\n    h3Ranges.push({ start: startIndex, end: endIndex });\n  } else if (esBlackBold) {\n    blackBoldRanges.push({ start: startIndex, end: endIndex });\n  }\n});\n\nconst requests = [];\n\n// 2. Insertar texto base\nrequests.push({\n  insertText: { location: { index: 1 }, text: textoLimpio }\n});\n\n// 3. Estilo general (DM Sans 11pt)\nrequests.push({\n  updateTextStyle: {\n    range: { startIndex: 1, endIndex: 1 + textoLimpio.length },\n    textStyle: {\n      weightedFontFamily: { fontFamily: \"DM Sans\" },\n      fontSize: { magnitude: 11, unit: \"PT\" }\n    },\n    fields: \"weightedFontFamily,fontSize\"\n  }\n});\n\n// 4. Aplicar HEADING_2 (Azul Oscuro)\nh2Ranges.forEach(range => {\n  requests.push({\n    updateParagraphStyle: {\n      range: { startIndex: range.start, endIndex: range.end },\n      paragraphStyle: { namedStyleType: \"HEADING_2\" },\n      fields: \"namedStyleType\"\n    }\n  });\n  requests.push({\n    updateTextStyle: {\n      range: { startIndex: range.start, endIndex: range.end },\n      textStyle: { \n        bold: true,\n        foregroundColor: { color: { rgbColor: { red: 0.0, green: 0.1, blue: 0.4 } } }\n      },\n      fields: \"bold,foregroundColor\"\n    }\n  });\n});\n\n// 5. Aplicar HEADING_3 (Azul Claro)\nh3Ranges.forEach(range => {\n  requests.push({\n    updateParagraphStyle: {\n      range: { startIndex: range.start, endIndex: range.end },\n      paragraphStyle: { namedStyleType: \"HEADING_3\" },\n      fields: \"namedStyleType\"\n    }\n  });\n  requests.push({\n    updateTextStyle: {\n      range: { startIndex: range.start, endIndex: range.end },\n      textStyle: { \n        bold: true,\n        foregroundColor: { color: { rgbColor: { red: 0.0, green: 0.5, blue: 0.8 } } }\n      },\n      fields: \"bold,foregroundColor\"\n    }\n  });\n});\n\n// 6. Aplicar Negrita Negra (Para etiquetas de contenido y responsables)\nblackBoldRanges.forEach(range => {\n  requests.push({\n    updateTextStyle: {\n      range: { startIndex: range.start, endIndex: range.end },\n      textStyle: { \n        bold: true,\n        foregroundColor: { color: { rgbColor: { red: 0.0, green: 0.0, blue: 0.0 } } }\n      },\n      fields: \"bold,foregroundColor\"\n    }\n  });\n});\n\nreturn [{ json: { requests } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        8000,
+        976
+      ],
+      "id": "0d05f2c0-acd9-498d-92f4-a300ca845f3a",
+      "name": "Code in JavaScript2"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "d031ab1d-5190-4f6c-8904-8e963dfc5faa",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        4864,
+        752
+      ],
+      "id": "13166e52-74d0-4e19-b7f3-8b8f9132f0b7",
+      "name": "dante-intake1",
+      "webhookId": "d031ab1d-5190-4f6c-8904-8e963dfc5faa"
+    }
+  ],
+  "pinData": {
+    "Message a model1": [
+      {
+        "json": {
+          "output": [
+            {
+              "id": "msg_0a4abe4646c9752f006958375f45988195b586b468585f0997",
+              "type": "message",
+              "status": "completed",
+              "content": [
+                {
+                  "type": "output_text",
+                  "annotations": [],
+                  "logprobs": [],
+                  "text": "## **Sección 1: Mapa y contexto (Corporate x cliente)**\n* Alianza y propósito\n - cliente: productos naturales de la sabana s.a.s. (ClientCo).\n - proyecto: cumplimiento estratégico ClientCo 2025.\n - propósito: asegurar el cumplimiento operativo en finanzas y ti para recuperar la confianza de la cliente ana gómez y proteger la continuidad del contrato.\n - enfoque de entrega: mobile first con videos verticales y pdfs ligeros, evitando scorm y archivos pesados.\n* Acuerdos comerciales\n - alcance focalizado en finanzas y ti.\n - exclusiones: talento humano (cesantías, luto, bienestar).\n - inclusiones: política de anticipos, matriz de autorizaciones y soporte técnico con slas.\n - metas y plazos: 100% de la operación certificada antes del 30 de noviembre de 2025.\n - parámetros de autorización: coordinadores hasta 2 smmlv y gerentes hasta 13 smmlv.\n - slas de soporte técnico: p1 máximo 15 minutos y p2 máximo 30 minutos.\n* Compromisos adquiridos\n - Corporate:\n   - garantizar las promesas operativas comunicadas a la cliente ana gómez.\n   - diseñar y desplegar un curso mobile first alineado al alcance definido.\n   - priorizar piezas ligeras, medición de adopción y reporte de kpis.\n - ClientCo:\n   - mantener la política de anticipos con legalización en 5 días (colaboradores) y 15 días (proveedores) y bloqueo automático por incumplimiento.\n   - operar la mesa de ayuda con ia y monitorear slas.\n   - validar contenidos y reglas de negocio para asegurar estandarización.\n* kpis de éxito\n - tiempo promedio de legalización: menos de 5 días.\n - cumplimiento de sla p1: 100% de tickets p1 respondidos en máximo 15 minutos.\n - adopción y certificación: 100% de la operación certificada antes del 30 de noviembre de 2025.\n* Dolores del cliente\n - falta de claridad en trámites internos.\n   - generó demoras en el desembolso para subcontratistas.\n - pérdida de confianza del cliente clave.\n   - el contrato actual depende de recuperar esa confianza.\n - impacto operativo por incumplimientos.\n   - los retrasos afectan la logística y la cadena de suministro.\n* Lecciones aprendidas\n - los paquetes scorm fallaron en campo.\n   - se adopta un enfoque mobile first con contenidos ligeros.\n - estandarización y control de anticipos.\n   - regla de 5 días para colaboradores y 15 días para proveedores, con bloqueo automático.\n - monitoreo proactivo de slas de soporte.\n   - mesa de ayuda con ia y respuesta p1 en máximo 15 minutos.\n**Trazabilidad:** fuente: componente estratégico del analista. nota justificativa: se consolidan acuerdos y compromisos de la reunión para guiar el diseño pedagógico y técnico del proyecto.\n\n## **Sección 2: Knowledge Factory**\n* Resumen ejecutivo de la transformación del conocimiento\n - transformamos los acuerdos estratégicos en un sistema de aprendizaje mobile first centrado en tres frentes: finanzas (anticipos, matriz de autorizaciones), ti (mesa de ayuda con ia, slas) y operación en campo (procedimientos y guías rápidas).\n - el conocimiento se organiza en capítulos modulares, aptos para consulta inmediata por colaboradores y por el agente de ia, con gobierno documental, control de cambios y métricas de adopción.\n - las piezas instruccionales serán videos verticales cortos y pdfs ligeros, enlazados a casos prácticos y checklists de ejecución, con medición de uso y trazabilidad.\n - el diseño instruccional prioriza el cumplimiento de kpis críticos: legalización < 5 días, p1 en 15 minutos, adopción total antes del 30 de noviembre de 2025.\n - se habilita mejora continua basada en datos, con alertas y recomendaciones generadas por ia ante patrones de incumplimiento.\n**Trazabilidad:** fuentes: componente estratégico del analista y componente técnico del curador (documento_1). nota justificativa: se integran las reglas de negocio y la evidencia técnica para producir contenidos ligeros y accionables con control de calidad y métricas.\n\n## **Sección 3: Mapeo pedagógico (estructura de la reunión)**\n* Título del capítulo: introducción y contexto del proyecto\n - Justificación de relevancia: establece la base única y estandarizada para alinear al equipo en finanzas y ti, soportar al agente ia y medir kpis críticos, condición clave para recuperar la confianza de la cliente y cumplir el hito del 30 de noviembre de 2025.\n - Contenido pedagógico:\n   - propósito del manual integral: guía única para trámites con automatización e ia; cubre viáticos, anticipos y legalización.\n   - alcance y gobierno: aplica a finanzas y ti, presencial y remoto; propietario: dirección de administración y finanzas; custodio editorial: talento humano; control de cambios con historial semántico.\n   - roles y responsabilidades: director de administración y finanzas como aprobador final; gerencias y coordinaciones como autorizadores según matriz; contabilidad y tesorería para registro, control, legalización, pagos y bloqueos; ti para soporte tecnológico, accesos y mesa de ayuda itsm.\n   - definiciones clave: anticipo, legalización y sla como base para estandarizar plazos y soportes.\n   - kpis del proyecto: legalización < 5 días, p1 en 15 minutos, adopción 100% antes del 30 de noviembre de 2025.\n **Trazabilidad:** archivo: documento_1; relevancia: alta; nota justificativa: este capítulo enmarca gobierno, definiciones y kpis para soportar estandarización y consulta por el agente de ia.\n\n* Título del capítulo: política de anticipos: reglas, legalización y bloqueos\n - Justificación de relevancia: operacionaliza los plazos de 5 y 15 días y el bloqueo automático por incumplimiento, requisitos críticos acordados con el cliente para asegurar flujo financiero y continuidad operativa.\n - Contenido pedagógico:\n   - objetivo y alcance: regular solicitud, aprobación, desembolso y legalización de anticipos a colaboradores y proveedores.\n   - matriz de autorizaciones: coordinadores hasta 2 smmlv; gerentes hasta 13 smmlv; director financiero para montos superiores.\n   - plazos de legalización: colaboradores máximo 5 días desde regreso o ejecución; proveedores máximo 15 días desde la ejecución.\n   - soportes obligatorios: factura electrónica o documento soporte; contrato y póliza de cumplimiento cuando aplique.\n   - controles y sanciones: verificación de terceros; póliza según umbral; bloqueo automático a nuevos anticipos por incumplimiento de plazos.\n **Trazabilidad:** archivo: documento_1; relevancia: alta; nota justificativa: se prioriza el control de flujo de caja y el cumplimiento de plazos con reglas simples y ejecutables en campo.\n\n* Título del capítulo: matriz de autorizaciones: límites y roles\n - Justificación de relevancia: define topes por rol y responsabilidades de control, asegurando aprobaciones correctas y trazables en línea con los parámetros acordados de 2 y 13 smmlv.\n - Contenido pedagógico:\n   - límites por rol: coordinadores hasta 2 smmlv; gerentes hasta 13 smmlv; director financiero para montos superiores.\n   - responsables por proceso: contabilidad y tesorería en registro, control, legalizaciones, pagos y bloqueos; gerencias y coordinaciones responsables del cumplimiento; director de administración y finanzas como aprobador de políticas y montos altos.\n   - controles vinculados: segregación de funciones para evitar conflictos de interés; límites de gasto; bloqueos automáticos por exceder cupos o plazos.\n **Trazabilidad:** archivo: documento_1; relevancia: alta; nota justificativa: el mapeo de límites y segregación reduce riesgos y acelera aprobaciones sin perder control.\n\n* Título del capítulo: soporte técnico: clasificación de tickets y slas\n - Justificación de relevancia: operativiza la mesa de ayuda con ia y los tiempos p1 15 minutos y p2 30 minutos, fundamentales para recuperar la confianza y sostener la operación sin interrupciones.\n - Contenido pedagógico:\n   - canal único y autoservicio: búsqueda en base de conocimiento con agente ia y creación de tickets cuando no se resuelve.\n   - flujo de atención: asignación por criticidad p1 a p4; diagnóstico; posible escalamiento n2 o n3; cierre con encuesta.\n   - prioridades y tiempos máximos: p1 crítico 15 minutos; p2 alto 30 minutos; p3 medio 1 día; p4 bajo 5 días.\n   - monitoreo y alertas: reportes y alertas automáticas con ia para seguimiento de slas.\n **Trazabilidad:** archivo: documento_1; relevancia: alta; nota justificativa: se garantiza continuidad operativa con tiempos claros y gestión por datos.\n\n* Título del capítulo: procedimientos operativos en planta y calle\n - Justificación de relevancia: agiliza la ejecución en campo mediante viáticos estandarizados y dotación móvil controlada, reduciendo demoras que afectan logística y socios estratégicos.\n - Contenido pedagógico:\n   - solicitud y legalización de viáticos: solicitar con al menos 5 días hábiles; aprobación según matriz; entrega de tiquetes o anticipos; legalizar en máximo 5 días hábiles tras el regreso con soportes válidos; controles para excluir gastos personales y auditorías de desviaciones.\n   - dotación para formación en campo: kit con dispositivo móvil, sim o paquetes offline, power bank y mdm; contrato digital de uso; monitoreo y alertas con ia; coordinación de devolución y auditoría al cierre.\n **Trazabilidad:** archivo: documento_1; relevancia: alta; nota justificativa: se conecta la estandarización de gastos con equipamiento y control tecnológico para ejecución en movilidad.\n\n* Título del capítulo: guías de consulta rápida: videos y pdfs ligeros\n - Justificación de relevancia: apoya el enfoque mobile first con dotación y control de dispositivos para que el equipo acceda a materiales ligeros y trazables en campo.\n - Contenido pedagógico:\n   - dotación y acceso: smartphone o tablet con conectividad, sim o paquetes offline, power bank y mdm; contrato digital de uso; monitoreo de uso y alertas generadas por ia; coordinación de devolución y auditoría.\n   - refuerzo de capacitación: solicitud formal de capacitaciones con evaluación y registro; transferencia de conocimiento posterior; medición de impacto.\n   - formato de entrega: videos verticales cortos y pdfs ligeros integrados a la base de conocimiento y buscables por el agente de ia.\n **Trazabilidad:** archivo: documento_1; relevancia: alta; nota justificativa: se evita scorm y se priorizan piezas ligeras con trazabilidad para uso en campo.\n\n* Título del capítulo: evaluación y certificación de adopción\n - Justificación de relevancia: alinea la medición con kpis de legalización y slas de ti para evidenciar adopción y facilitar la certificación total antes del 30 de noviembre de 2025.\n - Contenido pedagógico:\n   - indicadores de cumplimiento operativo: porcentaje de legalizaciones dentro del sla para anticipos, caja menor y tarjetas; porcentaje de tickets de ti resueltos en tiempo objetivo de la mesa de ayuda.\n   - indicadores de adopción: porcentaje de cumplimiento de capacitación obligatoria; tiempo a productividad de nuevos ingresos.\n   - certificación: rutas de evaluación por rol y recertificación automática ante cambios de versión del manual; reporte de brechas por unidad.\n   - mejora continua: revisión periódica de resultados; documentación de acciones de mejora; sugerencias con ia basadas en patrones de incumplimiento o demoras.\n **Trazabilidad:** archivo: documento_1; relevancia: alta; nota justificativa: se conecta la formación con resultados medibles para lograr la certificación del 100% dentro del plazo acordado.\n\nCorporate: Transformando el conocimiento en resultados"
+                }
+              ],
+              "role": "assistant"
+            }
+          ]
+        },
+        "pairedItem": {
+          "item": 0
+        }
+      }
+    ]
+  },
+  "connections": {
+    "Extraer File IDs de las URLs": {
+      "main": [
+        [
+          {
+            "node": "Download file",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download file": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Switch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch": {
+      "main": [
+        [
+          {
+            "node": "Extract from File",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Extract from File": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge": {
+      "main": [
+        [
+          {
+            "node": "TRANSFORMER",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "TRANSFORMER": {
+      "main": [
+        [
+          {
+            "node": "Message a model2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Message a model2": {
+      "main": [
+        [
+          {
+            "node": "Message a model",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Message a model": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript1": {
+      "main": [
+        [
+          {
+            "node": "Aggregate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate": {
+      "main": [
+        [
+          {
+            "node": "Message a model1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Message a model1": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript2": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "dante-intake1": {
+      "main": [
+        [
+          {
+            "node": "Extraer File IDs de las URLs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": false
+  },
+  "versionId": "d8f934c7-c516-4910-b701-606f8352268d",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "341cb63c33f6b93c8763412ca7eff104e0325b1ed3f6841472ba5221dbd433cc"
+  },
+  "id": "N9gQfOZjPxiZd8ix",
+  "tags": []
+}

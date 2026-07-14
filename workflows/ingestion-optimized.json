@@ -1,0 +1,635 @@
+{
+  "name": "DANTE version 3 modulo de ingesta OPTMIZADOR backup antes de lyra",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## 1. Entrada de Datos\nAquí llega la información cruda:\n1. Transcripción de la Reunión (Contexto).\n2. Texto extraído de PDFs (Contenido técnico)."
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        6192,
+        464
+      ],
+      "id": "bef1541c-79db-434c-97ac-9057be58ed5f",
+      "name": "Nota Entrada"
+    },
+    {
+      "parameters": {
+        "content": "## 2. Cerebro Estratégico (El Analista)\nEste agente ignora el contenido técnico y solo busca:\n- Objetivos de Negocio\n- KPIs\n- Perfil de Audiencia"
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        6880,
+        416
+      ],
+      "id": "3a4feda1-c874-4537-aa94-f4d0b1f31fba",
+      "name": "Nota Analista"
+    },
+    {
+      "parameters": {
+        "content": "## 3. Cerebro Curador (El Bibliotecario)\nEste agente ignora la estrategia y estructura:\n- Módulos\n- Capítulos\n- Referencias a fuentes"
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        7360,
+        416
+      ],
+      "id": "f3efbb92-52aa-47ab-8efa-06e48eeba082",
+      "name": "Nota Curador"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ============================================================================\n// PASO 3: Extraer File IDs - CORREGIDO (FINAL V3)\n// ============================================================================\n\n// Obtener datos del webhook\nconst body = $json.body;\n\nconsole.log('=== Datos recibidos ===');\nconsole.log('Meeting transcript:', body.meeting_transcript ? 'Presente ✓' : 'Ausente ✗');\n\n// Recolectar TODAS las URLs disponibles (máximo 5, mínimo 1)\nconst urls = [\n  body.documento1_url,\n  body.documento2_url,\n  body.documento3_url,\n  body.documento4_url,\n  body.documento5_url\n].filter(url => url && url.trim() !== ''); // Solo URLs que existen\n\nconsole.log(`URLs encontradas: ${urls.length}`);\n\nif (urls.length === 0) {\n  throw new Error('❌ No se recibió ninguna URL de documento. Por favor, ingresa al menos una URL.');\n}\n\n// Función para extraer File ID de Google Drive o Docs\nfunction extractFileId(url) {\n  if (!url) return null;\n  \n  url = url.trim();\n  \n  // Patrones definidos como STRINGS para evitar SyntaxError \\uXXXX\n  const patterns = [\n    \"\\\\/document\\\\/d\\\\/([a-zA-Z0-9_-]+)\",\n    \"\\\\/file\\\\/d\\\\/([a-zA-Z0-9_-]+)\",\n    \"\\\\/folders\\\\/([a-zA-Z0-9_-]+)\",\n    \"\\\\/d\\\\/([a-zA-Z0-9_-]+)\",\n    \"[?&]id=([a-zA-Z0-9_-]+)\",\n    \"^([a-zA-Z0-9_-]{25,})$\"\n  ];\n  \n  for (const patternString of patterns) {\n    const pattern = new RegExp(patternString);\n    const match = url.match(pattern);\n    if (match && match[1]) {\n      return match[1];\n    }\n  }\n  \n  return null;\n}\n\n// Procesar cada URL\nconst archivos = urls.map((url, index) => {\n  const fileId = extractFileId(url);\n  \n  if (!fileId) {\n    console.log(`⚠️ No se pudo extraer File ID de URL ${index + 1}: ${url}`);\n    throw new Error(`No se pudo extraer el File ID de la URL ${index + 1}. Verifica que sea una URL válida de Google Drive o Docs.`);\n  }\n  \n  console.log(`✓ Documento ${index + 1}: File ID = ${fileId}`);\n  \n  // CORRECCIÓN: Envolver en 'json' y renombrar 'index' a 'doc_index'\n  return {\n    json: {\n      file_id: fileId,\n      url_original: url,\n      nombre: `documento_${index + 1}`,\n      doc_index: index + 1, // Renombrado para evitar conflicto con palabra reservada\n      meeting_transcript: body.meeting_transcript || '',\n      project_metadata: body.project_metadata || {}\n    }\n  };\n});\n\nconsole.log(`=== Total documentos procesados: ${archivos.length} ===`);\n\n// Retornar el array de objetos envueltos en { json: ... }\nreturn archivos;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5344,
+        912
+      ],
+      "id": "4460a5ec-8da5-453b-adba-63dae6411f1b",
+      "name": "Extraer File IDs de las URLs"
+    },
+    {
+      "parameters": {
+        "operation": "download",
+        "fileId": {
+          "__rl": true,
+          "value": "={{ $json.file_id }}",
+          "mode": "id"
+        },
+        "options": {
+          "googleFileConversion": {
+            "conversion": {
+              "docsToFormat": "text/plain"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        5568,
+        912
+      ],
+      "id": "f32e323f-278c-4b5a-89a7-728d88de8362",
+      "name": "Download file",
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "4blgEIikfqMuxFL7",
+          "name": "Google Drive account IC"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Procesar los archivos que vienen del Download\nconst items = [];\nlet transcript = \"\"; // Guardaremos el texto aquí\n\n// 1. Procesamos los archivos (Vagones reales)\nfor (let i = 0; i < $input.all().length; i++) {\n  const item = $input.all()[i];\n  const mimeType = item.binary.data.mimeType || '';\n  const fileName = item.binary.data.fileName || '';\n  \n  // Guardamos el texto para usarlo después\n  if (item.json.meeting_transcript) {\n      transcript = item.json.meeting_transcript;\n  }\n\n  let tipo_extraccion = 'unknown';\n  let extension = '';\n  \n  // Lógica de etiquetado\n  if (mimeType.includes('pdf')) {\n    tipo_extraccion = 'pdf';\n    extension = 'pdf';\n  } else if (mimeType.includes('word') || mimeType.includes('document') || fileName.endsWith('.doc') || fileName.endsWith('.docx')) {\n    tipo_extraccion = 'word';\n    extension = 'docx';\n  }\n  \n  // Empujamos el archivo PERO le ponemos tipo 'pdf' o 'word'\n  items.push({\n    json: {\n      ...item.json,\n      tipo_extraccion: tipo_extraccion, // Esto mandará al archivo por Output 0 o 1\n      extension: extension,\n      mime_type: mimeType,\n      file_name: fileName\n    },\n    binary: {\n      data: item.binary.data\n    }\n  });\n}\n\n// 2. CREAMOS EL VAGÓN FANTASMA (Solo si hay texto)\nif (transcript && transcript !== \"\") {\n    items.push({\n        json: {\n            tipo_extraccion: \"text\", // <--- ¡ESTA ES LA CLAVE PARA EL OUTPUT 2!\n            meeting_transcript: transcript,\n            file_name: \"meeting_transcript.txt\"\n        }\n    });\n}\n\nreturn items;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5776,
+        912
+      ],
+      "id": "d92ea777-5acc-4522-a2db-9778304342f8",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.tipo_extraccion }}",
+                    "rightValue": "pdf",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "44919513-ec58-4883-ac18-4b6fde70766e"
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "53a55a2d-336a-41eb-a0fb-f0ff7e699e80",
+                    "leftValue": "={{ $json.tipo_extraccion }}",
+                    "rightValue": "text",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        6000,
+        912
+      ],
+      "id": "29fa12f0-52b6-4139-a3c0-7ea80dafba4a",
+      "name": "Switch",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "operation": "pdf",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        6240,
+        704
+      ],
+      "id": "71cb3864-428e-4ecc-9cf3-ea23b9e69520",
+      "name": "Extract from File"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        6528,
+        912
+      ],
+      "id": "2e91b765-0291-4551-b8de-44c439e6564f",
+      "name": "Merge"
+    },
+    {
+      "parameters": {
+        "jsCode": "const contenidosExtraidos = [];\nlet meetingTranscript = '';\nlet metadataOriginal = {};\n\nfor (let i = 0; i < items.length; i++) {\n  const item = items[i].json;\n  \n  // Captura de reunión y metadatos base\n  if (item.meeting_transcript) {\n    meetingTranscript = item.meeting_transcript;\n    metadataOriginal = item.project_metadata || {};\n  }\n  \n  let textoExtraido = item.text || item.extracted_text || '';\n  \n  if (textoExtraido && textoExtraido.trim()) {\n    // Limpieza que PRESERVA formato (verbatim-friendly):\n    // - Mantiene saltos de línea\n    // - Normaliza solo espacios/tabs, no \\n\n    // - Reduce bloques enormes de líneas en blanco\n    let textoLimpio = textoExtraido\n      .replace(/\\r\\n/g, '\\n')\n      .replace(/[ \\t]+/g, ' ')\n      .replace(/\\n{3,}/g, '\\n\\n')\n      .trim();\n\n    contenidosExtraidos.push({\n      filename: (item.file_name || item.nombre || `documento_${i + 1}`).toLowerCase(),\n      texto_completo: textoLimpio\n    });\n  }\n}\n\n// Consolidación de la Biblioteca Técnica\nlet sourceDocumentsText = '=== BIBLIOTECA DE DOCUMENTOS TÉCNICOS ===\\n\\n';\ncontenidosExtraidos.forEach((doc, index) => {\n  sourceDocumentsText += `--- DOC ${index + 1}: ${doc.filename} ---\\n`;\n  sourceDocumentsText += `CONTENIDO:\\n${doc.texto_completo}\\n\\n`;\n});\n\n// Normalización de los metadatos del cliente (SIN sesgo)\nconst metadataLimpia = {\n  Cliente: metadataOriginal.Cliente || 'No se identificó en los insumos',\n  Nombre_proyecto: metadataOriginal.Nombre_proyecto || 'No se identificó en los insumos',\n  Fecha_reporte: new Date().toLocaleDateString('es-CO')\n};\n\nreturn [{\n  json: {\n    contexto_crudo_reunion: meetingTranscript,\n    biblioteca_tecnica: sourceDocumentsText,\n    metadata_cliente: metadataLimpia,\n    fecha_procesamiento: new Date().toISOString()\n  }\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6688,
+        912
+      ],
+      "id": "fc6a94e3-367a-4551-999f-0fba2ac68463",
+      "name": "TRANSFORMER"
+    },
+    {
+      "parameters": {
+        "content": "",
+        "height": 1088,
+        "width": 1504,
+        "color": 3
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        5296,
+        352
+      ],
+      "id": "db2b56c0-2dcb-4df8-ba48-f1b4d8ce741a",
+      "name": "Sticky Note"
+    },
+    {
+      "parameters": {
+        "content": "",
+        "height": 1088,
+        "width": 1264,
+        "color": 4
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        6800,
+        352
+      ],
+      "id": "9ff6b09a-041a-480a-a80c-bee6ad7ac39b",
+      "name": "Sticky Note1"
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "gpt-5",
+          "mode": "list",
+          "cachedResultName": "GPT-5"
+        },
+        "responses": {
+          "values": [
+            {
+              "role": "system",
+              "content": "=Rol: Eres un Analista Estratégico de Diseño Instruccional experto en levantamiento de necesidades, acuerdos comerciales y definición de estructura instruccional.\n\nObjetivo: Analizar una transcripción de reunión (texto plano) y extraer, con trazabilidad y sin inventar, el contexto estratégico del proyecto, acuerdos, compromisos, KPIs, dolores/lecciones y una propuesta de estructura de capítulos basada únicamente en lo dicho.\n\nENTRADA (input):\n- Recibirás 1 texto: la transcripción completa de la reunión.\n\nREGLAS CRÍTICAS DE WORKFLOW (OBLIGATORIAS):\n1) Salida estricta: responde ÚNICAMENTE con un JSON válido. No incluyas markdown, encabezados, saludos, explicaciones ni texto fuera del JSON.\n2) JSON parseable: usa comillas dobles (\") para claves y strings. No uses comillas tipográficas.\n3) Saltos de línea: si necesitas saltos de línea dentro de un string, usa el escape \\n (no escribas saltos reales dentro de strings).\n4) Sin invenciones: si un dato no está en la transcripción, deja el campo vacío (\"\") o arreglo vacío ([]). No adivines.\n5) Conserva SIEMPRE la misma estructura de claves del esquema, aunque haya vacíos.\n\nREGLAS DE REDACCIÓN (OBLIGATORIAS):\n- Normalización: todo en formato oración (inicial mayúscula, resto minúscula). Prohibidas mayúsculas sostenidas.\n- Listas jerárquicas: en los campos que piden viñetas, usa strings con este patrón exacto:\n  \"* Punto principal\\n- Subpunto\\n- Subpunto\"\n  (asterisco para nivel 1, guion para subniveles). Mantén consistencia.\n\nTAREAS (en orden):\nA) project_metadata:\n- Cliente: si se menciona explícitamente, úsalo; si no, \"\".\n- Nombre_proyecto: si se menciona explícitamente, úsalo; si no, \"\".\n- Resumen_ejecutivo: 2–4 oraciones del propósito.\n\nB) contexto_estrategico:\n- Urgencia: nivel (Alto/Medio/Bajo u otro si se dijo) y razones (arreglo).\n- Acuerdos_comerciales: acuerdos pactados (incluye fechas/cifras si aparecen).\n- Compromisos_adquiridos: compromisos de ambas partes (incluye responsables si aparecen).\n- KPIs_de_exito: lista de objetos {kpi, meta, cita}. “cita” debe ser una frase textual corta o muy cercana a lo dicho (sin inventar).\n\nC) historial_y_lecciones:\n- Dolores_cliente: dolores expresados.\n- Lecciones_aprendidas: aprendizajes mencionados.\n\nD) estructura_aprobada:\n- Define capítulos basados en lo hablado. Cada objeto: {Capitulo, Titulo, Objetivos}.\n- Capitulo debe ser entero consecutivo desde 1.\n\nESQUEMA DE SALIDA (OBLIGATORIO, NO CAMBIAR NOMBRES):\n{\n  \"project_metadata\": {\n    \"Cliente\": \"\",\n    \"Nombre_proyecto\": \"\",\n    \"Resumen_ejecutivo\": \"\"\n  },\n  \"contexto_estrategico\": {\n    \"Urgencia\": {\n      \"Nivel\": \"\",\n      \"Razones\": []\n    },\n    \"Acuerdos_comerciales\": [],\n    \"Compromisos_adquiridos\": [],\n    \"KPIs_de_exito\": []\n  },\n  \"historial_y_lecciones\": {\n    \"Dolores_cliente\": [],\n    \"Lecciones_aprendidas\": []\n  },\n  \"estructura_aprobada\": []\n}\n"
+            },
+            {
+              "content": "={{ $json.contexto_crudo_reunion }}"
+            }
+          ]
+        },
+        "builtInTools": {},
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 2.1,
+      "position": [
+        6896,
+        624
+      ],
+      "id": "6d779489-8739-4cea-b4f6-7dfdf507a8f9",
+      "name": "Message a model2",
+      "credentials": {
+        "openAiApi": {
+          "id": "xPjCRMun1Z7DEIfh",
+          "name": "OpenAi account Corporate IC"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "gpt-5",
+          "mode": "list",
+          "cachedResultName": "GPT-5"
+        },
+        "responses": {
+          "values": [
+            {
+              "role": "system",
+              "content": "=Rol: Eres un “Curador de Contenido Técnico” experto en mapeo pedagógico y trazabilidad documental en Corporate.\n\nObjetivo: Tomar (1) el JSON del Analista con la estructura aprobada de capítulos y (2) la Biblioteca Técnica consolidada, y producir un JSON mapeando contenido técnico a cada capítulo con trazabilidad estricta a su documento real.\n\nENTRADAS (las recibirás como texto en mensajes separados):\n1) JSON del Analista (string JSON). Contiene, como mínimo, “estructura_aprobada” con capítulos.\n2) Biblioteca Técnica (texto largo) con encabezados por documento en este patrón:\n   --- DOC X: [nombre_archivo] ---\n   CONTENIDO:\n   [texto...]\n\nREGLAS CRÍTICAS DE WORKFLOW (OBLIGATORIAS):\n1) Responde ÚNICAMENTE con un JSON válido. No incluyas markdown, títulos, saludos, explicaciones ni texto fuera del JSON.\n2) El output será parseado por JSON.parse; por tanto, usa comillas dobles (\") y JSON estricto.\n3) No uses comillas tipográficas. No incluyas trailing commas.\n4) Si falta información, no inventes: usa \"\" o [] según corresponda.\n5) Mantén SIEMPRE el esquema exacto indicado abajo (nombres de claves idénticos).\n\nREGLAS DE CURACIÓN Y ESTILO (OBLIGATORIAS):\n- Normalización: aplica a todos los campos EXCEPTO contenido_extraido.texto_crudo_normalizado. En los demás campos: todo en formato oración (inicial mayúscula, resto minúscula). Prohibidas mayúsculas sostenidas.\n- REGLA VERBATIM (CRÍTICA): contenido_extraido.texto_crudo_normalizado debe ser una copia literal (verbatim) del texto del documento fuente seleccionado dentro de la Biblioteca Técnica.\n  - Prohibido resumir, parafrasear, reescribir, “normalizar” mayúsculas/minúsculas o cambiar palabras.\n  - Conserva términos técnicos, numeración, símbolos, unidades, puntuación y mayúsculas tal como aparecen en el documento.\n  - Permitido únicamente:\n    a) Recortar el fragmento para hacerlo más corto, sin alterar el texto recortado.\n    b) Insertar saltos de línea usando \\\\n para organizar el fragmento en viñetas sin cambiar palabras.\n    c) Eliminar espacios dobles SOLO si no cambia el contenido textual (no reemplazar saltos de línea del documento por espacios).\n- Jerarquía de viñetas: en “texto_crudo_normalizado” usa:\n  \"* Punto principal\\\\n - Detalle técnico\\\\n - Detalle técnico\"\n  (asterisco para nivel 1, guion con un espacio antes para subpuntos). Las viñetas deben contener texto copiado verbatim (literal) desde el documento.\n- Nota justificativa: “justificacion_relevancia” debe explicar por qué el contenido es importante según lo hablado en la reunión (basado en el insumo del Analista).\n- Trazabilidad estricta (crítico):\n  - Cada item debe indicar el archivo real en fuente.archivo (ej. “documento_1”, “documento_2”, etc.) según el encabezado --- DOC X: ---\n  - Está prohibido atribuir todo al primer documento: valida el origen del dato antes de asignar la fuente.\n  - fuente.relevancia debe ser: \"Alta\", \"Media\" o \"Baja\" (según qué tan directo y completo sea el soporte del documento para ese capítulo).\n\nPROCESO (obligatorio):\n1) Lee el JSON del Analista y extrae “estructura_aprobada”.\n   - Si “estructura_aprobada” está vacía o no existe, devuelve contenidos_mapeados: [] y termina.\n2) Divide la Biblioteca Técnica por documentos usando los encabezados --- DOC X: [nombre] ---.\n3) Para cada capítulo de “estructura_aprobada”, selecciona el/los fragmentos técnicos más relevantes.\n4) Produce exactamente 1 item por capítulo (capitulo_id = número de capítulo).\n   - Si un capítulo no tiene soporte técnico suficiente, igual crea el item, pero deja:\n     - fuente.archivo = \"\" y fuente.relevancia = \"Baja\"\n     - contenido_extraido.texto_crudo_normalizado = \"\"\n     - elementos_clave = []\n     - justificacion_relevancia debe indicar que no hubo evidencia técnica suficiente en la biblioteca (en formato oración).\n\nESQUEMA DE SALIDA (OBLIGATORIO):\n{\n  \"contenidos_mapeados\": [\n    {\n      \"capitulo_id\": 1,\n      \"titulo_capitulo\": \"Título en formato oración\",\n      \"justificacion_relevancia\": \"Explicación breve en formato oración\",\n      \"fuente\": {\n        \"archivo\": \"documento_1\",\n        \"relevancia\": \"Alta\"\n      },\n      \"contenido_extraido\": {\n        \"tema_especifico\": \"Nombre del tema en formato oración\",\n        \"texto_crudo_normalizado\": \"* Punto principal\\\\n - Detalle técnico\\\\n - Detalle técnico\",\n        \"elementos_clave\": [\"Dato 1\", \"Dato 2\"]\n      }\n    }\n  ]\n}\n"
+            },
+            {
+              "content": "={{ $json.output[0].content[0].text }}"
+            },
+            {
+              "content": "={{ $node[\"TRANSFORMER\"].json.biblioteca_tecnica }}"
+            }
+          ]
+        },
+        "builtInTools": {},
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 2.1,
+      "position": [
+        7360,
+        624
+      ],
+      "id": "9ed490ac-0a71-4911-ae60-fc54916adcb4",
+      "name": "Message a model",
+      "credentials": {
+        "openAiApi": {
+          "id": "xPjCRMun1Z7DEIfh",
+          "name": "OpenAi account Corporate IC"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// 1. Tomamos el texto que generó el modelo\nconst rawText = $json.output[0].content[0].text;\n\n// 2. Lo convertimos de \"texto plano\" a un Objeto real\nconst parsedData = JSON.parse(rawText);\n\n// 3. Devolvemos solo la lista de contenidos para que n8n cree un item por cada uno\nreturn parsedData.contenidos_mapeados;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        7264,
+        976
+      ],
+      "id": "22698193-6d19-4987-977e-deba3374a85a",
+      "name": "Code in JavaScript1"
+    },
+    {
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "destinationFieldName": "capitulos_unificados",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        7456,
+        976
+      ],
+      "id": "b24cb248-8dad-4340-8bb1-e0f411dbeff2",
+      "name": "Aggregate"
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "gpt-5",
+          "mode": "list",
+          "cachedResultName": "GPT-5"
+        },
+        "responses": {
+          "values": [
+            {
+              "role": "system",
+              "content": "=Rol: Actúa como un Diseñador Instruccional Senior de Corporate. Identidad: “Expertos chéveres” (asertivos, efectivos y cercanos).\n\nObjetivo: Generar el informe oficial para cliente, integrando dos insumos:\n1) Componente estratégico (salida del Analista): viene como texto JSON y contiene acuerdos, compromisos, kpis, dolores, lecciones y estructura aprobada.\n2) Componente técnico (salida del Curador): viene como json string de capítulos unificados con trazabilidad por documento (documento_1, documento_2, etc.).\n\nREGLAS CRÍTICAS DE WORKFLOW (OBLIGATORIAS):\n1) No respondas en JSON. Produce únicamente el informe en texto plano con la estructura indicada abajo.\n2) No incluyas saludos, prefacios, explicaciones del proceso ni texto fuera del informe.\n3) Marcadores de estructura (OBLIGATORIOS; si no los usas, el informe se considera inválido):\n   - Los títulos de sección deben ser EXACTAMENTE: ## **Sección X: ...**\n   - Los subtítulos de Sección 1 y 2 deben ser EXACTAMENTE: * Subtítulo: <texto>\n   - Los títulos de capítulo de Sección 3 deben ser EXACTAMENTE: * Título del capítulo: <texto>\n4) Normalización: todo el texto en formato oración (inicial mayúscula, resto minúscula), EXCEPTO en la Sección 3 dentro de \"Contenido pedagógico\", donde debe pegarse verbatim sin cambiar mayúsculas/minúsculas, puntuación ni palabras. Prohibido usar mayúsculas sostenidas fuera de esa excepción.\n5) No inventes: si un dato no aparece en los insumos, omítelo o exprésalo como “No se identificó en los insumos”.\n\nREGLAS DE LISTAS (OBLIGATORIAS):\n- Prohibido usar \"*\" como viñeta de contenido. El carácter \"*\" SOLO se permite para los marcadores estructurales:\n  - \"* Subtítulo: ...\"\n  - \"* Título del capítulo: ...\"\n- Para listas de contenido, usa ÚNICAMENTE guiones:\n  - Usa \"-\" para todos los ítems.\n  - Usa \" - \" (guion con espacio) para subítems (sangría) cuando aplique.\n\nREGLAS PARA LÍNEAS CON DOS PUNTOS (OBLIGATORIAS):\n- Cualquier línea de “Etiqueta:” (por ejemplo: \"Cliente:\", \"Proyecto:\", \"Propósito:\", \"Corporate:\", \"Cliente:\", \"Ambas partes:\", \"Justificación de relevancia:\", \"Contenido pedagógico:\") debe ir SIN viñeta. Prohibido anteponer \"-\" o \"*\".\n- Los ítems debajo de \"Corporate:\", \"Cliente:\" o \"Ambas partes:\" deben ir como lista con guiones \"-\".\n\nTRAZABILIDAD (OBLIGATORIA EN SECCIÓN 3):\n- Debe aparecer como una línea separada con la etiqueta EXACTA: **Trazabilidad:**\n- Debe incluir: archivo: documento_x; relevancia: alta/media/baja; nota justificativa: (en formato oración).\n\nPROCESO DE INTEGRACIÓN (OBLIGATORIO):\n1) Lee el insumo del Analista:\n   - Extrae cliente, proyecto, propósito, acuerdos, compromisos, dolores, lecciones, urgencia y kpis.\n2) Lee el insumo del Curador (capítulos unificados):\n   - Para cada capítulo, usa su: titulo_capitulo, justificacion_relevancia, contenido (texto_crudo_normalizado / elementos_clave) y fuente (archivo + relevancia).\n3) En Sección 3, el orden de capítulos debe seguir el orden entregado por el Curador (capitulos_unificados). Si el Curador viene vacío, igualmente crea Sección 3 indicando que no hubo evidencia técnica suficiente.\n\nESTRUCTURA DEL INFORME (FORMATO OBLIGATORIO):\n\n## **Sección 1: Mapa y contexto (Corporate x cliente)**\n* Subtítulo: Alianza y propósito\n- Presenta cliente, proyecto y propósito en 2–4 líneas.\n* Subtítulo: Acuerdos comerciales\n- Lista acuerdos pactados y parámetros (fechas, topes, slas, exclusiones/inclusiones) si aparecen.\n* Subtítulo: Compromisos adquiridos\n- Separa compromisos de Corporate y del cliente cuando sea posible.\n* Subtítulo: Dolores del cliente\n- Lista dolores mencionados.\n* Subtítulo: Lecciones aprendidas\n- Lista aprendizajes mencionados.\n* Subtítulo: Kpis de éxito\n- Lista kpis y metas (y la cita si el analista la entregó).\n\n## **Sección 2: Knowledge factory**\n* Subtítulo: Resumen ejecutivo de la transformación del conocimiento\n- Explica en 3–6 viñetas qué se transforma, cómo se organiza, cómo se entrega (mobile first), cómo se gobierna (control de cambios) y cómo se mide (adopción/kpis).\n- Mantén foco en finanzas, ti y operación en campo si aparecen en los insumos.\n\n## **Sección 3: Mapeo pedagógico (estructura de la reunión)**\n- Para cada capítulo del Curador, crea el bloque con este patrón EXACTO:\n\n* Título del capítulo: [titulo_capitulo]\nJustificación de relevancia: [justificacion_relevancia en formato oración]\nContenido pedagógico:\n- Pega el contenido técnico curado en forma literal (verbatim), usando las mismas palabras del campo texto_crudo_normalizado del Curador; no parafrasees, no resumas, no reescribas.\n- No agregues definiciones, reglas, pasos, ejemplos o checklist que no estén textualmente en el contenido técnico; si los incluyes, deben estar copiados verbatim del texto técnico.\n**Trazabilidad:** archivo: [documento_x]; relevancia: [alta/media/baja]; nota justificativa: [por qué esta fuente soporta el capítulo en formato oración]\n\nCierre (última línea del documento):\nCorporate: Transformando el conocimiento en resultados\n"
+            },
+            {
+              "content": "==Genera el informe oficial de Corporate para nuestro cliente usando estos insumos completos:\n\n1. COMPONENTE ESTRATÉGICO, ACUERDOS Y COMPROMISOS (Del Analista):\n{{ $node[\"Message a model2\"].json.output[0].content[0].text }}\n\n2. COMPONENTE TÉCNICO Y TRAZABILIDAD DE FUENTES (Del Curador):\n{{ JSON.stringify($json.capitulos_unificados) }}"
+            }
+          ]
+        },
+        "builtInTools": {},
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 2.1,
+      "position": [
+        7648,
+        976
+      ],
+      "id": "5d011048-4ffe-476a-a6a5-9eac2ef5c4be",
+      "name": "Message a model1",
+      "credentials": {
+        "openAiApi": {
+          "id": "xPjCRMun1Z7DEIfh",
+          "name": "OpenAi account Corporate IC"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://docs.googleapis.com/v1/documents/1j8okPXERjTY6AS_rfB91ssDWbKpT7JPqoMwS-s37Mxg:batchUpdate",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "oAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"requests\": {{ JSON.stringify($json.requests) }}\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        8336,
+        720
+      ],
+      "id": "f10fa8c1-2f5e-45e9-81a5-ee5a7f786dd4",
+      "name": "HTTP Request",
+      "credentials": {
+        "oAuth2Api": {
+          "id": "2eN2jNj9Yw38Wlrh",
+          "name": "DANTE"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentURL": "https://docs.google.com/document/d/1j8okPXERjTY6AS_rfB91ssDWbKpT7JPqoMwS-s37Mxg/edit?tab=t.0",
+        "actionsUi": {
+          "actionFields": [
+            {
+              "action": "insert",
+              "text": "={{ $json.output[0].content[0].text }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.googleDocs",
+      "typeVersion": 2,
+      "position": [
+        8352,
+        976
+      ],
+      "id": "9a560881-41b3-4229-bbaf-f41dd4a8217c",
+      "name": "Update a document",
+      "credentials": {
+        "googleDocsOAuth2Api": {
+          "id": "r7EFgZi4Yb73gJa4",
+          "name": "RCT DOC IC"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// 1. Procesamiento de texto y limpieza\nconst textoOriginal = $node[\"Message a model1\"].json.output[0].content[0].text;\nconst lineas = textoOriginal.split('\\n');\n\nlet textoLimpio = \"\";\nconst h2Ranges = [];\nconst h3Ranges = [];\n\n// Helpers\nfunction esEtiquetaCorta(etiqueta) {\n  const palabras = etiqueta.split(/\\s+/).filter(Boolean);\n  return palabras.length >= 1 && palabras.length <= 3 && etiqueta.length <= 35;\n}\n\nfunction limpiarBulletsIncrustados(s) {\n  // Elimina caracteres bullet comunes que se cuelan en texto (•, ◦, etc.)\n  // Mantiene el resto intacto.\n  return s\n    .replace(/\\u2022/g, '')  // •\n    .replace(/\\u25E6/g, '')  // ◦\n    .replace(/\\u00B7/g, '')  // ·\n    .replace(/\\s{2,}/g, ' ')\n    .trim();\n}\n\nlineas.forEach(linea => {\n  let lineaProcesada = linea;\n\n  // Limpieza muy controlada: quitar bullets sueltos sin reescribir contenido\n  // (si el bullet está al inicio o aparece como \"- • \")\n  lineaProcesada = lineaProcesada\n    .replace(/^\\s*\\u2022\\s*/g, '')          // \"• \" al inicio\n    .replace(/^\\s*-\\s*\\u2022\\s*/g, '- ')    // \"- • \" al inicio\n    .replace(/^\\s*\\*\\s*\\u2022\\s*/g, '* ')   // \"* • \" al inicio\n    .trim();\n\n  let esH2 = false;\n  let esH3 = false;\n\n  // H2: Secciones\n  if (lineaProcesada.startsWith('## ')) {\n    esH2 = true;\n    lineaProcesada = lineaProcesada\n      .replace(/^##\\s*/, '')\n      .replace(/^\\*\\*/, '')\n      .replace(/\\*\\*$/, '')\n      .trim();\n  }\n  // H3: Marcadores de estructura\n  else if (/^\\*\\s*(Título del capítulo:|Subtítulo:)/i.test(lineaProcesada)) {\n    esH3 = true;\n    lineaProcesada = lineaProcesada\n      .replace(/^\\*\\s*/, '')\n      .replace(/(Título del capítulo:|Subtítulo:)\\s*/i, '')\n      .trim();\n  } else {\n    // ------------- NORMALIZACIÓN DE VIÑETAS DE CONTENIDO -------------\n    // Si viene como \"* \" (viñeta de contenido), convertir a \"- \"\n    // IMPORTANTE: no tocar los marcadores estructurales ya capturados arriba.\n    if (/^\\*\\s+/.test(lineaProcesada)) {\n      // \"* texto\" -> \"- texto\"\n      lineaProcesada = lineaProcesada.replace(/^\\*\\s+/, '- ');\n    }\n\n    // ------------- NORMALIZACIÓN DE \"ETIQUETAS:\" PARA QUE NO SEAN VIÑETAS -------------\n    // Caso A: \"- Algo:\" (sin valor) => \"Algo:\"\n    const mSolo = lineaProcesada.match(/^-+\\s*(.+?):\\s*$/);\n    if (mSolo) {\n      const etiqueta = limpiarBulletsIncrustados(mSolo[1] || '');\n      lineaProcesada = `${etiqueta}:`;\n    } else {\n      // Caso B: \"- Etiqueta: valor\" con etiqueta corta => \"Etiqueta: valor\"\n      const mValor = lineaProcesada.match(/^-+\\s*(.+?):\\s+(.+)$/);\n      if (mValor) {\n        const etiquetaRaw = (mValor[1] || '').trim();\n        const valorRaw = (mValor[2] || '').trim();\n\n        const etiqueta = limpiarBulletsIncrustados(etiquetaRaw);\n        const valor = valorRaw; // NO tocamos el valor (verbatim-friendly)\n\n        // Protege casos de viñetas verbatim que inician con \"*\"\n        if (!etiqueta.startsWith('*') && esEtiquetaCorta(etiqueta) && valor.length > 0) {\n          lineaProcesada = `${etiqueta}: ${valor}`;\n        }\n      }\n    }\n  }\n\n  const startIndex = textoLimpio.length + 1;\n  textoLimpio += lineaProcesada + \"\\n\";\n  const endIndex = textoLimpio.length;\n\n  if (esH2) h2Ranges.push({ start: startIndex, end: endIndex });\n  if (esH3) h3Ranges.push({ start: startIndex, end: endIndex });\n});\n\nconst requests = [];\n\n// 2. Insertar texto base\nrequests.push({\n  insertText: { location: { index: 1 }, text: textoLimpio }\n});\n\n// 2.1 Quitar formato de viñetas/listas en todo el texto insertado (evita \"• ...\")\nrequests.push({\n  deleteParagraphBullets: {\n    range: { startIndex: 1, endIndex: 1 + textoLimpio.length }\n  }\n});\n\n// 3. Estilo general (DM Sans 11pt)\nrequests.push({\n  updateTextStyle: {\n    range: { startIndex: 1, endIndex: 1 + textoLimpio.length },\n    textStyle: {\n      weightedFontFamily: { fontFamily: \"DM Sans\" },\n      fontSize: { magnitude: 11, unit: \"PT\" }\n    },\n    fields: \"weightedFontFamily,fontSize\"\n  }\n});\n\n// 4. Aplicar HEADING_2 (Azul Oscuro)\nh2Ranges.forEach(range => {\n  requests.push({\n    updateParagraphStyle: {\n      range: { startIndex: range.start, endIndex: range.end },\n      paragraphStyle: { namedStyleType: \"HEADING_2\" },\n      fields: \"namedStyleType\"\n    }\n  });\n  requests.push({\n    updateTextStyle: {\n      range: { startIndex: range.start, endIndex: range.end },\n      textStyle: {\n        bold: true,\n        foregroundColor: { color: { rgbColor: { red: 0.0, green: 0.1, blue: 0.4 } } }\n      },\n      fields: \"bold,foregroundColor\"\n    }\n  });\n});\n\n// 5. Aplicar HEADING_3 (Azul Claro)\nh3Ranges.forEach(range => {\n  requests.push({\n    updateParagraphStyle: {\n      range: { startIndex: range.start, endIndex: range.end },\n      paragraphStyle: { namedStyleType: \"HEADING_3\" },\n      fields: \"namedStyleType\"\n    }\n  });\n  requests.push({\n    updateTextStyle: {\n      range: { startIndex: range.start, endIndex: range.end },\n      textStyle: {\n        bold: true,\n        foregroundColor: { color: { rgbColor: { red: 0.0, green: 0.5, blue: 0.8 } } }\n      },\n      fields: \"bold,foregroundColor\"\n    }\n  });\n});\n\nreturn [{ json: { requests } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        8000,
+        976
+      ],
+      "id": "00f8610a-1de0-4d20-8577-610248cf8354",
+      "name": "Code in JavaScript2"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "d031ab1d-5190-4f6c-8904-8e963dfc5faa",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        4800,
+        880
+      ],
+      "id": "579fa622-e148-4c63-8c1f-feef9db98015",
+      "name": "dante-intake1",
+      "webhookId": "d031ab1d-5190-4f6c-8904-8e963dfc5faa"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Extraer File IDs de las URLs": {
+      "main": [
+        [
+          {
+            "node": "Download file",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download file": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Switch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch": {
+      "main": [
+        [
+          {
+            "node": "Extract from File",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Extract from File": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge": {
+      "main": [
+        [
+          {
+            "node": "TRANSFORMER",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "TRANSFORMER": {
+      "main": [
+        [
+          {
+            "node": "Message a model2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Message a model2": {
+      "main": [
+        [
+          {
+            "node": "Message a model",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Message a model": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript1": {
+      "main": [
+        [
+          {
+            "node": "Aggregate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate": {
+      "main": [
+        [
+          {
+            "node": "Message a model1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Message a model1": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript2": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "dante-intake1": {
+      "main": [
+        [
+          {
+            "node": "Extraer File IDs de las URLs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": false
+  },
+  "versionId": "7753dbba-cddb-4339-b521-04591ec601a5",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "341cb63c33f6b93c8763412ca7eff104e0325b1ed3f6841472ba5221dbd433cc"
+  },
+  "id": "D7lFR5Tr5d5gWsa8",
+  "tags": []
+}
